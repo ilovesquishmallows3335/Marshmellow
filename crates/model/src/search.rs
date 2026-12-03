@@ -48,9 +48,13 @@ pub fn search_terms(query: &str) -> Result<SearchTerms, &'static str> {
 				if !matches!(
 					value,
 					"link"
-						| "embed" | "file" | "image"
-						| "video" | "sound"
-						| "poll" | "sticker"
+						| "embed"
+						| "file"
+						| "image"
+						| "video"
+						| "sound"
+						| "poll"
+						| "sticker"
 						| "forward"
 				) {
 					return Err(
@@ -103,6 +107,9 @@ pub struct SearchHit {
 	/// Media shown under the excerpt, bounded like message attachments.
 	pub attachments: Vec<crate::Attachment>,
 	pub embeds: Vec<crate::Embed>,
+	/// The excerpt and media are a forwarded snapshot.
+	pub forwarded: bool,
+	pub forward_origin: Option<crate::ForwardOrigin>,
 }
 pub struct SearchPage {
 	pub hits: Vec<SearchHit>,
@@ -112,6 +119,18 @@ pub struct SearchPage {
 	pub pin_cursor: Option<i128>,
 }
 impl SearchPage {
+	/// Drop media from the last hits until the page fits its byte budget, so a page of
+	/// attachment-heavy messages keeps every excerpt instead of failing as a whole.
+	pub fn fit_media(&mut self) {
+		for index in (0..self.hits.len()).rev() {
+			if self.bytes() <= MAX_SEARCH_BYTES {
+				return;
+			}
+			let hit = &mut self.hits[index];
+			hit.attachments = Vec::new();
+			hit.embeds = Vec::new();
+		}
+	}
 	pub fn bytes(&self) -> usize {
 		self.hits.capacity() * size_of::<SearchHit>()
 			+ self
@@ -125,7 +144,8 @@ impl SearchPage {
 						+ h.attachments
 							.iter()
 							.map(crate::Attachment::bytes)
-							.sum::<usize>() + h.embeds.capacity() * size_of::<crate::Embed>()
+							.sum::<usize>()
+						+ h.embeds.capacity() * size_of::<crate::Embed>()
 						+ h.embeds.iter().map(crate::Embed::bytes).sum::<usize>()
 				})
 				.sum::<usize>()
@@ -165,11 +185,12 @@ impl SearchPage {
 					&& h.attachments.len() <= crate::MAX_ATTACHMENTS
 					&& h.embeds.len() <= crate::MAX_EMBEDS
 					&& h.excerpt.len() <= 8192
-			}) && self
-			.hits
-			.iter()
-			.enumerate()
-			.all(|(i, h)| self.hits[..i].iter().all(|other| other.id != h.id))
+			})
+			&& self
+				.hits
+				.iter()
+				.enumerate()
+				.all(|(i, h)| self.hits[..i].iter().all(|other| other.id != h.id))
 	}
 }
 
